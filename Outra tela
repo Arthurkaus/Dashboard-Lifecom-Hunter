@@ -1,0 +1,528 @@
+import React, { useState, useMemo } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { base44 } from '@/api/base44Client';
+import { Link } from 'react-router-dom';
+import { createPageUrl } from '@/utils';
+import { 
+  Search, Users, TrendingUp, UserPlus, Edit, Trash2, Plus, 
+  Save, ArrowLeft, Settings, X, CheckCircle, XCircle, Clock, Target
+} from 'lucide-react';
+
+export default function Pessoas() {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [editingId, setEditingId] = useState(null);
+  const [editData, setEditData] = useState({});
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [showCategoryModal, setShowCategoryModal] = useState(false);
+  const [newPessoa, setNewPessoa] = useState({
+    nome: '',
+    total_leads: 0,
+    vendas: 0,
+    negociando: 0,
+    perdidos: 0
+  });
+  const [newCategoria, setNewCategoria] = useState({
+    nome: '',
+    cor: '#3B82F6',
+    icone: 'Target'
+  });
+
+  const queryClient = useQueryClient();
+
+  const { data: pessoas = [], isLoading: loadingPessoas } = useQuery({
+    queryKey: ['pessoas'],
+    queryFn: () => base44.entities.Pessoa.list('-created_date'),
+    initialData: []
+  });
+
+  const { data: categorias = [], isLoading: loadingCategorias } = useQuery({
+    queryKey: ['categorias'],
+    queryFn: () => base44.entities.Categoria.list('ordem'),
+    initialData: []
+  });
+
+  const createPessoaMutation = useMutation({
+    mutationFn: (data) => base44.entities.Pessoa.create(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pessoas'] });
+      setShowAddModal(false);
+      setNewPessoa({ nome: '', total_leads: 0, vendas: 0, negociando: 0, perdidos: 0 });
+      alert('Pessoa adicionada!');
+    }
+  });
+
+  const updatePessoaMutation = useMutation({
+    mutationFn: ({ id, data }) => base44.entities.Pessoa.update(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pessoas'] });
+    }
+  });
+
+  const deletePessoaMutation = useMutation({
+    mutationFn: (id) => base44.entities.Pessoa.delete(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pessoas'] });
+    }
+  });
+
+  const createCategoriaMutation = useMutation({
+    mutationFn: (data) => base44.entities.Categoria.create(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['categorias'] });
+      setNewCategoria({ nome: '', cor: '#3B82F6', icone: 'Target' });
+      alert('Categoria adicionada!');
+    }
+  });
+
+  const deleteCategoriaMutation = useMutation({
+    mutationFn: (id) => base44.entities.Categoria.delete(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['categorias'] });
+    }
+  });
+
+  const handleAddPessoa = () => {
+    createPessoaMutation.mutate({
+      ...newPessoa,
+      total_leads: parseInt(newPessoa.total_leads) || 0,
+      vendas: parseInt(newPessoa.vendas) || 0,
+      negociando: parseInt(newPessoa.negociando) || 0,
+      perdidos: parseInt(newPessoa.perdidos) || 0
+    });
+  };
+
+  const handleDeletePessoa = (id) => {
+    if (window.confirm('Deletar esta pessoa?')) {
+      deletePessoaMutation.mutate(id);
+    }
+  };
+
+  const handleSaveEdit = (id, campo, valor) => {
+    setEditData(prev => ({
+      ...prev,
+      [id]: {
+        ...(prev[id] || {}),
+        [campo]: valor
+      }
+    }));
+  };
+
+  const handleFinishEdit = (pessoa) => {
+    const updates = editData[pessoa.id] || {};
+    if (Object.keys(updates).length > 0) {
+      updatePessoaMutation.mutate({ id: pessoa.id, data: updates });
+    }
+    setEditingId(null);
+  };
+
+  const handleAddCategoria = () => {
+    if (!newCategoria.nome.trim()) {
+      alert('Digite o nome da categoria!');
+      return;
+    }
+    createCategoriaMutation.mutate({
+      ...newCategoria,
+      ordem: categorias.length
+    });
+  };
+
+  const handleDeleteCategoria = (id) => {
+    if (window.confirm('Deletar esta categoria?')) {
+      deleteCategoriaMutation.mutate(id);
+    }
+  };
+
+  const getEditValue = (pessoa, campo) => {
+    return editData[pessoa.id]?.[campo] ?? pessoa[campo];
+  };
+
+  const pessoasFiltradas = useMemo(() => {
+    return pessoas.filter(pessoa => 
+      pessoa.nome.toLowerCase().includes(searchTerm.toLowerCase())
+    );
+  }, [searchTerm, pessoas]);
+
+  const totais = useMemo(() => {
+    return {
+      totalPessoas: pessoas.length,
+      totalLeads: pessoas.reduce((acc, p) => acc + (p.total_leads || 0), 0),
+      totalVendas: pessoas.reduce((acc, p) => acc + (p.vendas || 0), 0),
+      totalNegociando: pessoas.reduce((acc, p) => acc + (p.negociando || 0), 0),
+      totalPerdidos: pessoas.reduce((acc, p) => acc + (p.perdidos || 0), 0)
+    };
+  }, [pessoas]);
+
+  const calcularTaxaConversao = (vendas, total) => {
+    if (total === 0) return 0;
+    return ((vendas / total) * 100).toFixed(1);
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-100 p-6">
+      {/* Header */}
+      <div className="mb-6">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <div className="flex items-center gap-4 mb-2">
+              <Link to={createPageUrl('Dashboard')} className="p-2 hover:bg-gray-200 rounded-lg transition">
+                <ArrowLeft className="w-6 h-6 text-gray-600" />
+              </Link>
+              <div>
+                <h1 className="text-3xl font-bold text-gray-800">Gestão de Pessoas</h1>
+                <p className="text-gray-600">Controle de leads por vendedor</p>
+              </div>
+            </div>
+          </div>
+          
+          <div className="flex items-center gap-3">
+            <button 
+              onClick={() => setShowCategoryModal(true)} 
+              className="flex items-center gap-2 px-6 py-3 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition shadow-md"
+            >
+              <Settings className="w-5 h-5" />
+              Categorias
+            </button>
+            <button 
+              onClick={() => setShowAddModal(true)} 
+              className="flex items-center gap-2 px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition shadow-md"
+            >
+              <UserPlus className="w-5 h-5" />
+              Nova Pessoa
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal Adicionar Pessoa */}
+      {showAddModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-8 max-w-2xl w-full shadow-2xl">
+            <h2 className="text-2xl font-bold text-gray-800 mb-6">Nova Pessoa</h2>
+            <div className="grid grid-cols-2 gap-4">
+              <input 
+                type="text" 
+                placeholder="Nome completo" 
+                value={newPessoa.nome} 
+                onChange={(e) => setNewPessoa({...newPessoa, nome: e.target.value})} 
+                className="col-span-2 border rounded px-3 py-2" 
+              />
+              <input 
+                type="number" 
+                placeholder="Total Leads" 
+                value={newPessoa.total_leads} 
+                onChange={(e) => setNewPessoa({...newPessoa, total_leads: e.target.value})} 
+                className="border rounded px-3 py-2" 
+              />
+              <input 
+                type="number" 
+                placeholder="Vendas" 
+                value={newPessoa.vendas} 
+                onChange={(e) => setNewPessoa({...newPessoa, vendas: e.target.value})} 
+                className="border rounded px-3 py-2" 
+              />
+              <input 
+                type="number" 
+                placeholder="Negociando" 
+                value={newPessoa.negociando} 
+                onChange={(e) => setNewPessoa({...newPessoa, negociando: e.target.value})} 
+                className="border rounded px-3 py-2" 
+              />
+              <input 
+                type="number" 
+                placeholder="Perdidos" 
+                value={newPessoa.perdidos} 
+                onChange={(e) => setNewPessoa({...newPessoa, perdidos: e.target.value})} 
+                className="border rounded px-3 py-2" 
+              />
+            </div>
+            <div className="flex gap-3 mt-6">
+              <button onClick={handleAddPessoa} className="flex-1 bg-green-600 text-white px-6 py-3 rounded-lg hover:bg-green-700">
+                Adicionar
+              </button>
+              <button onClick={() => setShowAddModal(false)} className="flex-1 bg-gray-300 text-gray-700 px-6 py-3 rounded-lg hover:bg-gray-400">
+                Cancelar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Gerenciar Categorias */}
+      {showCategoryModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-8 max-w-3xl w-full shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center mb-6">
+              <h2 className="text-2xl font-bold text-gray-800">Gerenciar Categorias</h2>
+              <button onClick={() => setShowCategoryModal(false)} className="p-2 hover:bg-gray-100 rounded">
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+
+            {/* Adicionar Nova Categoria */}
+            <div className="bg-gray-50 rounded-lg p-4 mb-6">
+              <h3 className="font-semibold mb-3">Adicionar Nova Categoria</h3>
+              <div className="grid grid-cols-3 gap-3">
+                <input 
+                  type="text" 
+                  placeholder="Nome da categoria" 
+                  value={newCategoria.nome} 
+                  onChange={(e) => setNewCategoria({...newCategoria, nome: e.target.value})} 
+                  className="border rounded px-3 py-2" 
+                />
+                <input 
+                  type="color" 
+                  value={newCategoria.cor} 
+                  onChange={(e) => setNewCategoria({...newCategoria, cor: e.target.value})} 
+                  className="border rounded px-3 py-2 h-10" 
+                />
+                <button 
+                  onClick={handleAddCategoria}
+                  className="bg-purple-600 text-white px-4 py-2 rounded-lg hover:bg-purple-700 flex items-center justify-center gap-2"
+                >
+                  <Plus className="w-4 h-4" />
+                  Adicionar
+                </button>
+              </div>
+            </div>
+
+            {/* Lista de Categorias */}
+            <div className="space-y-2">
+              <h3 className="font-semibold mb-3">Categorias Existentes</h3>
+              {categorias.length === 0 ? (
+                <p className="text-gray-500 text-center py-4">Nenhuma categoria criada ainda</p>
+              ) : (
+                categorias.map(cat => (
+                  <div key={cat.id} className="flex items-center justify-between p-3 border rounded-lg hover:bg-gray-50">
+                    <div className="flex items-center gap-3">
+                      <div 
+                        className="w-4 h-4 rounded-full" 
+                        style={{ backgroundColor: cat.cor }}
+                      />
+                      <span className="font-medium">{cat.nome}</span>
+                    </div>
+                    <button 
+                      onClick={() => handleDeleteCategoria(cat.id)}
+                      className="p-2 text-red-600 hover:bg-red-50 rounded"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Cards de Estatísticas */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6 mb-6">
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <Users className="w-8 h-8 text-blue-500" />
+            <span className="text-sm font-semibold text-gray-500">Total Pessoas</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totais.totalPessoas}</p>
+        </div>
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <Target className="w-8 h-8 text-purple-500" />
+            <span className="text-sm font-semibold text-gray-500">Total Leads</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totais.totalLeads.toLocaleString()}</p>
+        </div>
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <CheckCircle className="w-8 h-8 text-green-500" />
+            <span className="text-sm font-semibold text-gray-500">Vendas</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totais.totalVendas.toLocaleString()}</p>
+        </div>
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <Clock className="w-8 h-8 text-orange-500" />
+            <span className="text-sm font-semibold text-gray-500">Negociando</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totais.totalNegociando.toLocaleString()}</p>
+        </div>
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <XCircle className="w-8 h-8 text-red-500" />
+            <span className="text-sm font-semibold text-gray-500">Perdidos</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totais.totalPerdidos.toLocaleString()}</p>
+        </div>
+      </div>
+
+      {/* Filtro de Busca */}
+      <div className="bg-white rounded-lg shadow-md p-6 mb-6">
+        <div className="flex items-center gap-2">
+          <Search className="w-5 h-5 text-gray-400" />
+          <input 
+            type="text" 
+            placeholder="Buscar pessoa..." 
+            value={searchTerm} 
+            onChange={(e) => setSearchTerm(e.target.value)} 
+            className="flex-1 border rounded px-3 py-2" 
+          />
+        </div>
+      </div>
+
+      {/* Tabela de Pessoas */}
+      <div className="bg-white rounded-lg shadow-md overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-gray-50 border-b-2">
+              <tr>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Nome</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Total Leads</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Vendas</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Negociando</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Perdidos</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Taxa Conversão</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Ações</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {pessoasFiltradas.map((pessoa) => {
+                const isEditing = editingId === pessoa.id;
+                const taxaConversao = calcularTaxaConversao(pessoa.vendas, pessoa.total_leads);
+                
+                return (
+                  <tr key={pessoa.id} className="hover:bg-gray-50">
+                    <td className="px-6 py-4">
+                      {isEditing ? (
+                        <input 
+                          type="text" 
+                          value={getEditValue(pessoa, 'nome')} 
+                          onChange={(e) => handleSaveEdit(pessoa.id, 'nome', e.target.value)} 
+                          className="border rounded px-2 py-1 w-full" 
+                        />
+                      ) : (
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-purple-500 flex items-center justify-center text-white font-bold">
+                            {pessoa.nome.charAt(0).toUpperCase()}
+                          </div>
+                          <span className="text-sm font-semibold">{pessoa.nome}</span>
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-6 py-4">
+                      {isEditing ? (
+                        <input 
+                          type="number" 
+                          value={getEditValue(pessoa, 'total_leads')} 
+                          onChange={(e) => handleSaveEdit(pessoa.id, 'total_leads', parseInt(e.target.value))} 
+                          className="border rounded px-2 py-1 w-20" 
+                        />
+                      ) : (
+                        <span className="text-sm font-semibold text-purple-600">{pessoa.total_leads}</span>
+                      )}
+                    </td>
+                    <td className="px-6 py-4">
+                      {isEditing ? (
+                        <input 
+                          type="number" 
+                          value={getEditValue(pessoa, 'vendas')} 
+                          onChange={(e) => handleSaveEdit(pessoa.id, 'vendas', parseInt(e.target.value))} 
+                          className="border rounded px-2 py-1 w-20" 
+                        />
+                      ) : (
+                        <span className="text-sm font-semibold text-green-600">{pessoa.vendas}</span>
+                      )}
+                    </td>
+                    <td className="px-6 py-4">
+                      {isEditing ? (
+                        <input 
+                          type="number" 
+                          value={getEditValue(pessoa, 'negociando')} 
+                          onChange={(e) => handleSaveEdit(pessoa.id, 'negociando', parseInt(e.target.value))} 
+                          className="border rounded px-2 py-1 w-20" 
+                        />
+                      ) : (
+                        <span className="text-sm font-semibold text-orange-600">{pessoa.negociando}</span>
+                      )}
+                    </td>
+                    <td className="px-6 py-4">
+                      {isEditing ? (
+                        <input 
+                          type="number" 
+                          value={getEditValue(pessoa, 'perdidos')} 
+                          onChange={(e) => handleSaveEdit(pessoa.id, 'perdidos', parseInt(e.target.value))} 
+                          className="border rounded px-2 py-1 w-20" 
+                        />
+                      ) : (
+                        <span className="text-sm font-semibold text-red-600">{pessoa.perdidos}</span>
+                      )}
+                    </td>
+                    <td className="px-6 py-4">
+                      <div className="flex items-center gap-2">
+                        <div className="w-full bg-gray-200 rounded-full h-2 max-w-[100px]">
+                          <div 
+                            className="bg-green-600 h-2 rounded-full" 
+                            style={{ width: `${taxaConversao}%` }}
+                          />
+                        </div>
+                        <span className="text-xs font-semibold text-gray-600">{taxaConversao}%</span>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4">
+                      <div className="flex gap-2">
+                        {isEditing ? (
+                          <button 
+                            onClick={() => handleFinishEdit(pessoa)} 
+                            className="p-2 bg-green-100 text-green-600 rounded hover:bg-green-200"
+                          >
+                            <Save className="w-4 h-4" />
+                          </button>
+                        ) : (
+                          <button 
+                            onClick={() => setEditingId(pessoa.id)} 
+                            className="p-2 bg-blue-100 text-blue-600 rounded hover:bg-blue-200"
+                          >
+                            <Edit className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button 
+                          onClick={() => handleDeletePessoa(pessoa.id)} 
+                          className="p-2 bg-red-100 text-red-600 rounded hover:bg-red-200"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Resumo Footer */}
+      <div className="bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-lg shadow-md p-6 mt-6">
+        <div className="grid grid-cols-1 md:grid-cols-5 gap-4 text-center">
+          <div>
+            <p className="text-sm opacity-90">Pessoas</p>
+            <p className="text-2xl font-bold">{pessoasFiltradas.length}</p>
+          </div>
+          <div>
+            <p className="text-sm opacity-90">Total Leads</p>
+            <p className="text-2xl font-bold">{pessoasFiltradas.reduce((acc, p) => acc + (p.total_leads || 0), 0).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-sm opacity-90">Vendas</p>
+            <p className="text-2xl font-bold">{pessoasFiltradas.reduce((acc, p) => acc + (p.vendas || 0), 0).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-sm opacity-90">Negociando</p>
+            <p className="text-2xl font-bold">{pessoasFiltradas.reduce((acc, p) => acc + (p.negociando || 0), 0).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-sm opacity-90">Perdidos</p>
+            <p className="text-2xl font-bold">{pessoasFiltradas.reduce((acc, p) => acc + (p.perdidos || 0), 0).toLocaleString()}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
