@@ -1,0 +1,486 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { base44 } from '@/api/base44Client';
+import { Link } from 'react-router-dom';
+import { createPageUrl } from '@/utils';
+import { Search, Calendar, TrendingUp, Users, PlayCircle, PauseCircle, Edit, Trash2, Plus, Save, Lock, Unlock, UserCircle } from 'lucide-react';
+
+export default function Dashboard() {
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('todos');
+  const [selectedDate, setSelectedDate] = useState('2025-12-05');
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [showLoginModal, setShowLoginModal] = useState(false);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [password, setPassword] = useState('');
+  const [editingId, setEditingId] = useState(null);
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [editData, setEditData] = useState({});
+  const [newCampanha, setNewCampanha] = useState({
+    data: '',
+    nome: '',
+    progresso: '',
+    ultima_visualizacao: '',
+    total_leads: 0,
+    total_interacao: 0,
+    dashboards: ''
+  });
+
+  const queryClient = useQueryClient();
+
+  const { data: campanhas = [], isLoading } = useQuery({
+    queryKey: ['campanhas'],
+    queryFn: () => base44.entities.Campanha.list('-created_date'),
+    enabled: isLoggedIn,
+    initialData: []
+  });
+
+  const createMutation = useMutation({
+    mutationFn: (data) => base44.entities.Campanha.create(data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['campanhas'] });
+      setShowAddModal(false);
+      setNewCampanha({
+        data: '',
+        nome: '',
+        progresso: '',
+        ultima_visualizacao: '',
+        total_leads: 0,
+        total_interacao: 0,
+        dashboards: ''
+      });
+      alert('Campanha adicionada!');
+    }
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: ({ id, data }) => base44.entities.Campanha.update(id, data),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['campanhas'] });
+    }
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (id) => base44.entities.Campanha.delete(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['campanhas'] });
+    }
+  });
+
+  const handleInitialLogin = () => {
+    if (loginUsername === 'usuario' && loginPassword === '123456') {
+      setIsLoggedIn(true);
+      setIsAdmin(false);
+      setLoginUsername('');
+      setLoginPassword('');
+    } else if (loginUsername === 'admin' && loginPassword === 'admin123') {
+      setIsLoggedIn(true);
+      setIsAdmin(true);
+      setLoginUsername('');
+      setLoginPassword('');
+    } else {
+      alert('Usuário ou senha incorretos!');
+    }
+  };
+
+  const handleLogin = () => {
+    if (password === 'admin123') {
+      setIsAdmin(true);
+      setShowLoginModal(false);
+      setPassword('');
+      alert('Login Admin realizado!');
+    } else {
+      alert('Senha incorreta!');
+    }
+  };
+
+  const handleLogout = () => {
+    setIsAdmin(false);
+    setIsLoggedIn(false);
+    setEditingId(null);
+    alert('Logout realizado!');
+  };
+
+  const handleAddCampanha = () => {
+    const novaCamp = {
+      ...newCampanha,
+      total_leads: parseInt(newCampanha.total_leads) || 0,
+      total_interacao: parseInt(newCampanha.total_interacao) || 0,
+      dashboards: newCampanha.dashboards ? parseInt(newCampanha.dashboards) : null
+    };
+    
+    createMutation.mutate(novaCamp);
+  };
+
+  const handleDeleteCampanha = (id) => {
+    if (window.confirm('Deletar esta campanha?')) {
+      deleteMutation.mutate(id);
+    }
+  };
+
+  const handleSaveEdit = (id, campo, valor) => {
+    setEditData(prev => ({
+      ...prev,
+      [id]: {
+        ...(prev[id] || {}),
+        [campo]: valor
+      }
+    }));
+  };
+
+  const handleFinishEdit = (campanha) => {
+    const updates = editData[campanha.id] || {};
+    if (Object.keys(updates).length > 0) {
+      updateMutation.mutate({ id: campanha.id, data: updates });
+    }
+    setEditingId(null);
+  };
+
+  const convertDate = (dateStr) => {
+    const [day, month, year] = dateStr.split('/');
+    return `${year}-${month}-${day}`;
+  };
+
+  const isCampanhaAtiva = (data, hora) => {
+    const hoje = new Date();
+    const [dia, mes, ano] = data.split('/');
+    const [h, m] = hora.split(':');
+    const dataCampanha = new Date(ano, mes - 1, dia, h, m);
+    const diferencaHoras = (hoje - dataCampanha) / (1000 * 60 * 60);
+    return diferencaHoras < 24;
+  };
+
+  const parseProgresso = (progresso) => {
+    const cleaned = progresso.replace(/"/g, '').trim();
+    const [processados, total] = cleaned.split('/').map(n => parseInt(n.trim()));
+    return { processados, total };
+  };
+
+  const campanhasFiltradas = useMemo(() => {
+    return campanhas.filter(camp => {
+      const matchSearch = camp.nome.toLowerCase().includes(searchTerm.toLowerCase());
+      const isAtiva = isCampanhaAtiva(camp.data, camp.ultima_visualizacao);
+      const matchStatus = statusFilter === 'todos' || (statusFilter === 'ativa' && isAtiva) || (statusFilter === 'inativa' && !isAtiva);
+      return matchSearch && matchStatus;
+    });
+  }, [searchTerm, statusFilter, campanhas]);
+
+  const totaisDoDia = useMemo(() => {
+    if (!campanhas || campanhas.length === 0) {
+      return {
+        totalCampanhas: 0,
+        totalLeads: 0,
+        totalInteracoes: 0,
+        totalDashboards: 0,
+      };
+    }
+    
+    const campanhasDoDia = campanhas.filter(camp => {
+      if (!camp.data) return false;
+      const dataConvertida = convertDate(camp.data);
+      return dataConvertida === selectedDate;
+    });
+    
+    return {
+      totalCampanhas: campanhasDoDia.length,
+      totalLeads: campanhasDoDia.reduce((acc, camp) => acc + (camp.total_leads || 0), 0),
+      totalInteracoes: campanhasDoDia.reduce((acc, camp) => acc + (camp.total_interacao || 0), 0),
+      totalDashboards: campanhasDoDia.reduce((acc, camp) => acc + (camp.dashboards || 0), 0),
+    };
+  }, [selectedDate, campanhas]);
+
+  const calcularPercentual = (processados, total) => {
+    if (total === 0) return 0;
+    return ((processados / total) * 100).toFixed(1);
+  };
+
+  const getEditValue = (campanha, campo) => {
+    return editData[campanha.id]?.[campo] ?? campanha[campo];
+  };
+
+  if (!isLoggedIn) {
+    return (
+      <div className="min-h-screen bg-gradient-to-br from-blue-500 via-purple-500 to-pink-500 flex items-center justify-center p-6">
+        <div className="bg-white rounded-2xl shadow-2xl p-8 max-w-md w-full">
+          <div className="text-center mb-8">
+            <div className="bg-gradient-to-r from-blue-600 to-purple-600 w-20 h-20 rounded-full mx-auto mb-4 flex items-center justify-center">
+              <Lock className="w-10 h-10 text-white" />
+            </div>
+            <h1 className="text-3xl font-bold text-gray-800 mb-2">Bem-vindo!</h1>
+            <p className="text-gray-600">Sistema de Gestão de Campanhas</p>
+          </div>
+
+          <div className="space-y-4">
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">Usuário</label>
+              <input
+                type="text"
+                value={loginUsername}
+                onChange={(e) => setLoginUsername(e.target.value)}
+                onKeyPress={(e) => e.key === 'Enter' && handleInitialLogin()}
+                placeholder="Digite seu usuário"
+                className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-purple-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">Senha</label>
+              <input
+                type="password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                onKeyPress={(e) => e.key === 'Enter' && handleInitialLogin()}
+                placeholder="Digite sua senha"
+                className="w-full border border-gray-300 rounded-lg px-4 py-3 focus:outline-none focus:ring-2 focus:ring-purple-500"
+              />
+            </div>
+
+            <button
+              onClick={handleInitialLogin}
+              className="w-full bg-gradient-to-r from-blue-600 to-purple-600 text-white px-6 py-3 rounded-lg hover:from-blue-700 hover:to-purple-700 transition font-semibold shadow-lg"
+            >
+              Entrar
+            </button>
+          </div>
+
+          <div className="mt-6 p-4 bg-gray-50 rounded-lg">
+            <p className="text-xs font-semibold text-gray-700 mb-2">Credenciais de acesso:</p>
+            <div className="text-xs text-gray-600 space-y-1">
+              <p><span className="font-semibold">Usuário:</span> usuario | <span className="font-semibold">Senha:</span> 123456</p>
+              <p><span className="font-semibold">Admin:</span> admin | <span className="font-semibold">Senha:</span> admin123</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-100 p-6">
+      <div className="mb-6">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-800 mb-2">Gestão de Campanhas - Leads</h1>
+            <p className="text-gray-600">Acompanhamento em tempo real</p>
+            {isAdmin && <span className="inline-block mt-2 px-3 py-1 bg-red-100 text-red-800 rounded-full text-xs font-semibold">Modo Admin</span>}
+          </div>
+          
+          <div className="flex items-center gap-3">
+            <Link 
+              to={createPageUrl('Pessoas')} 
+              className="flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition shadow-md"
+            >
+              <UserCircle className="w-5 h-5" />
+              Pessoas
+            </Link>
+
+            {isAdmin && (
+              <button onClick={() => setShowAddModal(true)} className="flex items-center gap-2 px-6 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 transition shadow-md">
+                <Plus className="w-5 h-5" />
+                Nova Campanha
+              </button>
+            )}
+
+            <button onClick={isAdmin ? handleLogout : () => setShowLoginModal(true)} className={`flex items-center gap-2 px-6 py-3 rounded-lg transition shadow-md ${isAdmin ? 'bg-red-600 text-white hover:bg-red-700' : 'bg-purple-600 text-white hover:bg-purple-700'}`}>
+              {isAdmin ? (
+                <>
+                  <Unlock className="w-5 h-5" />
+                  Sair Admin
+                </>
+              ) : (
+                <>
+                  <Lock className="w-5 h-5" />
+                  Login Admin
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {showLoginModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-8 max-w-md w-full shadow-2xl">
+            <h2 className="text-2xl font-bold text-gray-800 mb-4">Login Admin</h2>
+            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} onKeyPress={(e) => e.key === 'Enter' && handleLogin()} placeholder="Senha" className="w-full border border-gray-300 rounded px-4 py-3 mb-4" />
+            <div className="flex gap-3">
+              <button onClick={handleLogin} className="flex-1 bg-purple-600 text-white px-6 py-3 rounded-lg hover:bg-purple-700">Entrar</button>
+              <button onClick={() => { setShowLoginModal(false); setPassword(''); }} className="flex-1 bg-gray-300 text-gray-700 px-6 py-3 rounded-lg hover:bg-gray-400">Cancelar</button>
+            </div>
+            <p className="text-xs text-gray-500 mt-4 text-center">Senha: admin123</p>
+          </div>
+        </div>
+      )}
+
+      {showAddModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-8 max-w-2xl w-full shadow-2xl max-h-[90vh] overflow-y-auto">
+            <h2 className="text-2xl font-bold text-gray-800 mb-6">Nova Campanha</h2>
+            <div className="grid grid-cols-2 gap-4">
+              <input type="text" placeholder="Data (DD/MM/YYYY)" value={newCampanha.data} onChange={(e) => setNewCampanha({...newCampanha, data: e.target.value})} className="border rounded px-3 py-2" />
+              <input type="text" placeholder="Nome" value={newCampanha.nome} onChange={(e) => setNewCampanha({...newCampanha, nome: e.target.value})} className="border rounded px-3 py-2" />
+              <input type="text" placeholder="Progresso (10/100)" value={newCampanha.progresso} onChange={(e) => setNewCampanha({...newCampanha, progresso: e.target.value})} className="border rounded px-3 py-2" />
+              <input type="text" placeholder="Hora (HH:MM:SS)" value={newCampanha.ultima_visualizacao} onChange={(e) => setNewCampanha({...newCampanha, ultima_visualizacao: e.target.value})} className="border rounded px-3 py-2" />
+              <input type="number" placeholder="Total Leads" value={newCampanha.total_leads} onChange={(e) => setNewCampanha({...newCampanha, total_leads: e.target.value})} className="border rounded px-3 py-2" />
+              <input type="number" placeholder="Interações" value={newCampanha.total_interacao} onChange={(e) => setNewCampanha({...newCampanha, total_interacao: e.target.value})} className="border rounded px-3 py-2" />
+              <input type="number" placeholder="Dashboards" value={newCampanha.dashboards} onChange={(e) => setNewCampanha({...newCampanha, dashboards: e.target.value})} className="border rounded px-3 py-2" />
+            </div>
+            <div className="flex gap-3 mt-6">
+              <button onClick={handleAddCampanha} className="flex-1 bg-green-600 text-white px-6 py-3 rounded-lg hover:bg-green-700">Adicionar</button>
+              <button onClick={() => setShowAddModal(false)} className="flex-1 bg-gray-300 text-gray-700 px-6 py-3 rounded-lg hover:bg-gray-400">Cancelar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <Calendar className="w-8 h-8 text-blue-500" />
+            <span className="text-sm font-semibold text-gray-500">Campanhas do Dia</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totaisDoDia.totalCampanhas}</p>
+        </div>
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <Users className="w-8 h-8 text-green-500" />
+            <span className="text-sm font-semibold text-gray-500">Total Leads</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totaisDoDia.totalLeads.toLocaleString()}</p>
+        </div>
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <TrendingUp className="w-8 h-8 text-purple-500" />
+            <span className="text-sm font-semibold text-gray-500">Interações</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totaisDoDia.totalInteracoes.toLocaleString()}</p>
+        </div>
+        <div className="bg-white rounded-lg shadow-md p-6">
+          <div className="flex items-center justify-between mb-2">
+            <PlayCircle className="w-8 h-8 text-orange-500" />
+            <span className="text-sm font-semibold text-gray-500">Dashboards</span>
+          </div>
+          <p className="text-3xl font-bold text-gray-800">{totaisDoDia.totalDashboards.toLocaleString()}</p>
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg shadow-md p-6 mb-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="flex items-center gap-2">
+            <Search className="w-5 h-5 text-gray-400" />
+            <input type="text" placeholder="Buscar..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="flex-1 border rounded px-3 py-2" />
+          </div>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="border rounded px-3 py-2">
+            <option value="todos">Todas</option>
+            <option value="ativa">Ativas</option>
+            <option value="inativa">Inativas</option>
+          </select>
+          <input type="date" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} className="border rounded px-3 py-2" />
+        </div>
+      </div>
+
+      <div className="bg-white rounded-lg shadow-md overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full">
+            <thead className="bg-gray-50 border-b-2">
+              <tr>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Status</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Data</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Nome</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Última Visualização</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Total Leads</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Progresso</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Interações</th>
+                <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Dashboards</th>
+                {isAdmin && <th className="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase">Ações</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {campanhasFiltradas.map((campanha) => {
+                const isAtiva = isCampanhaAtiva(campanha.data, campanha.ultima_visualizacao);
+                const { processados, total } = parseProgresso(campanha.progresso);
+                const percentual = calcularPercentual(processados, total);
+                const isEditing = editingId === campanha.id;
+                
+                return (
+                  <tr key={campanha.id} className="hover:bg-gray-50">
+                    <td className="px-6 py-4">
+                      <span className={`flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold w-fit ${isAtiva ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
+                        {isAtiva ? <PlayCircle className="w-3 h-3" /> : <PauseCircle className="w-3 h-3" />}
+                        {isAtiva ? 'Ativa' : 'Inativa'}
+                      </span>
+                    </td>
+                    <td className="px-6 py-4 text-sm font-semibold">{campanha.data}</td>
+                    <td className="px-6 py-4">
+                      {isEditing ? (
+                        <input type="text" value={getEditValue(campanha, 'nome')} onChange={(e) => handleSaveEdit(campanha.id, 'nome', e.target.value)} className="border rounded px-2 py-1 w-full" />
+                      ) : (
+                        <div className="text-sm font-semibold">{campanha.nome}</div>
+                      )}
+                    </td>
+                    <td className="px-6 py-4 text-xs text-gray-500">{campanha.ultima_visualizacao}</td>
+                    <td className="px-6 py-4 text-sm font-semibold">{campanha.total_leads.toLocaleString()}</td>
+                    <td className="px-6 py-4">
+                      <div className="min-w-[200px]">
+                        <div className="flex justify-between mb-1">
+                          <span className="text-xs font-semibold">{processados.toLocaleString()} / {total.toLocaleString()}</span>
+                          <span className="text-xs text-gray-500">{percentual}%</span>
+                        </div>
+                        <div className="w-full bg-gray-200 rounded-full h-2">
+                          <div className="bg-blue-600 h-2 rounded-full" style={{ width: `${percentual}%` }}></div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-6 py-4 text-sm font-semibold text-purple-600">{campanha.total_interacao}</td>
+                    <td className="px-6 py-4 text-sm font-semibold text-orange-600">{campanha.dashboards || '-'}</td>
+                    {isAdmin && (
+                      <td className="px-6 py-4">
+                        <div className="flex gap-2">
+                          {isEditing ? (
+                            <button onClick={() => handleFinishEdit(campanha)} className="p-2 bg-green-100 text-green-600 rounded hover:bg-green-200">
+                              <Save className="w-4 h-4" />
+                            </button>
+                          ) : (
+                            <button onClick={() => setEditingId(campanha.id)} className="p-2 bg-blue-100 text-blue-600 rounded hover:bg-blue-200">
+                              <Edit className="w-4 h-4" />
+                            </button>
+                          )}
+                          <button onClick={() => handleDeleteCampanha(campanha.id)} className="p-2 bg-red-100 text-red-600 rounded hover:bg-red-200">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="bg-blue-600 text-white rounded-lg shadow-md p-6 mt-6">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-center">
+          <div>
+            <p className="text-sm opacity-90">Campanhas Filtradas</p>
+            <p className="text-2xl font-bold">{campanhasFiltradas.length}</p>
+          </div>
+          <div>
+            <p className="text-sm opacity-90">Total Leads</p>
+            <p className="text-2xl font-bold">{campanhasFiltradas.reduce((acc, c) => acc + (c.total_leads || 0), 0).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-sm opacity-90">Total Interações</p>
+            <p className="text-2xl font-bold">{campanhasFiltradas.reduce((acc, c) => acc + (c.total_interacao || 0), 0).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-sm opacity-90">Total Dashboards</p>
+            <p className="text-2xl font-bold">{campanhasFiltradas.reduce((acc, c) => acc + (c.dashboards || 0), 0).toLocaleString()}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
